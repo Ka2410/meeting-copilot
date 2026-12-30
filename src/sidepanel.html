@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <title>مساعد الميتنج</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <!-- v11 layout structure, top to bottom:
+     1 status strip (dot + state word + sending toggle, nothing else)
+     2 pinned question zone (hero: سؤال → قال → يعني → رد مقترح → خلصت)
+     3 slim live strip (current speech, either side, never overwrites pin)
+     4 previous exchange, one compact muted line
+     5 bottom bar (ask/close/export/clear) + collapsed settings -->
+    <header class="statusbar">
+      <div class="status-main">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="9" width="3.4" height="6" rx="1.7" fill="currentColor" opacity=".55"/><rect x="10.3" y="4" width="3.4" height="16" rx="1.7" fill="currentColor"/><rect x="17.6" y="7" width="3.4" height="10" rx="1.7" fill="currentColor" opacity=".75"/></svg></span>
+        <span id="statusDot" class="dot dot-waiting" aria-hidden="true"></span>
+        <span id="statusText" role="status">بنجهز…</span>
+      </div>
+      <label class="switch-row" title="مفتاح إيقاف فوري: لو وقفته مفيش حاجة بتطلع من جهازك" aria-label="مفتاح الإرسال">
+        <span id="sendingLabel">الإرسال شغال</span>
+        <input type="checkbox" id="sendingToggle" checked />
+        <span class="switch" aria-hidden="true"></span>
+      </label>
+    </header>
+    <!-- v18: ONE status line. The old readiness chips duplicated the
+         pre-meeting checklist below, and this line repeated the
+         statusbar text truncated. Now: statusbar = short state word,
+         this line = the one clear instruction/detail, full width,
+         wraps, never truncated. Readiness lives only in the checklist. -->
+    <div class="diag-row">
+      <p id="captureDiag" class="capture-diag" role="status">افتح الميتنج في Meet ودوس أيقونة CC تحت عشان الكابشن يشتغل</p>
+    </div>
+    <div id="connectRow" class="connect-row" hidden>
+      <button id="connectBtn" type="button" class="primary">وصّل بصفحة الميتنج</button>
+      <p id="connectNote" class="connect-note" role="status"></p>
+    </div>
+
+    <div id="errorBanner" class="error-banner" role="alert" hidden>
+      <span id="errorText"></span>
+      <button id="errorDismiss" type="button" aria-label="إخفاء التنبيه">×</button>
+    </div>
+
+    <main>
+      <!-- One clear flow per line, like organized thinking:
+           قال (English, small) → يعني (Arabic, large) → رد مقترح -->
+      <!-- v7: ONE live card, like a human interpreter. Previous exchange
+           is one compact line above; history is folded at the bottom. -->
+      <section id="latestCard" class="latest" aria-label="المحادثة الحالية">
+        <div id="emptyState" class="empty">
+          <div class="empty-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="9" width="3.4" height="6" rx="1.7" fill="currentColor" opacity=".45"/><rect x="10.3" y="4" width="3.4" height="16" rx="1.7" fill="currentColor"/><rect x="17.6" y="7" width="3.4" height="10" rx="1.7" fill="currentColor" opacity=".7"/></svg></div>
+          <p class="empty-title">أنا سامعك.</p>
+          <p class="empty-sub">أول ما حد يتكلم، الترجمة والرد هيظهروا هنا.</p>
+          <ol id="firstSteps" class="first-steps" hidden>
+            <li><span class="n">1</span><b>حط مفتاح Gemini</b> من الإعدادات تحت</li>
+            <li><span class="n">2</span><b>اختبر المفتاح</b> بالزر اللي تحت</li>
+            <li><span class="n">3</span><b>شغّل CC إنجليزي</b> في Meet واتكلم</li>
+          </ol>
+          <button id="testKeyBtn" type="button" class="primary">اختبر المفتاح والاتصال</button>
+          <p id="testKeyStatus" class="test-key-status" role="status"></p>
+        </div>
+
+        <div id="latestBody" class="flow" hidden>
+          <div class="flow-meta">
+            <span id="latestSpeaker" class="speaker"></span>
+            <span id="latestBadge" class="badge" hidden>سؤال</span>
+            <span id="pinnedBadge" class="badge badge-soft" hidden>دورك دلوقتي</span>
+            <span id="latestInterim" class="badge badge-soft" hidden>بيتكلم…</span>
+            <span id="unclearBadge" class="badge badge-unclear" hidden>مش واضح</span>
+            <span id="overlapBadge" class="badge badge-overlap" hidden>اتكلمتوا سوا</span>
+            <span id="topicBadge" class="badge badge-soft" hidden></span>
+            <button id="dismissBtn" type="button" class="dismiss-btn" hidden>خلصت ✓</button>
+          </div>
+
+          <p id="repeatLine" class="repeat-line" hidden></p>
+          <p id="redFlagLine" class="red-flag" role="alert" hidden></p>
+          <div class="step">
+            <span class="step-label">قال</span>
+            <p id="latestEn" class="said" dir="ltr" lang="en"></p>
+          </div>
+
+          <div class="step">
+            <span class="step-label step-label-accent">يعني</span>
+            <p id="latestAr" class="means"></p>
+          </div>
+
+          <div id="replyStep" class="step step-reply" hidden>
+            <span class="step-label">رد مقترح</span>
+            <div id="replies" class="replies"></div>
+            <!-- v14 «أكتب ردي»: same decision as the suggested
+                 replies (what will I say), so it lives here under
+                 them — not in the bottom bar, not in settings.
+                 Static DOM: render() never rebuilds this zone, so
+                 incoming captions cannot wipe his draft or focus.
+                 The editor opens in reserved space below; suggested
+                 replies stay visible above and never move. -->
+            <div id="writeReplyZone" class="write-reply-zone">
+              <div class="write-reply-actions">
+                <button id="writeReplyBtn" type="button" class="write-reply-btn"
+                  aria-expanded="false" aria-controls="writeReplyEditor">أكتب ردي</button>
+                <button id="suggestBtn" type="button" class="suggest-small">رد تاني</button>
+              </div>
+              <div id="writeReplyEditor" class="write-reply-editor" hidden>
+                <label class="write-reply-label" for="writeReplyInput">اكتب فكرتك بالمصري أو إنجليزي مكسر، وأنا أصيغها ردك</label>
+                <div class="write-reply-row">
+                  <input id="writeReplyInput" type="text" autocomplete="off"
+                    placeholder="مثال: أنا بنيت المشروع ده لوحدي من الصفر" dir="auto" />
+                  <button id="writeReplySubmit" type="button" class="primary">صيّغ ردي</button>
+                  <button id="writeReplyClose" type="button" class="write-reply-close"
+                    aria-label="اقفل كتابة الرد">×</button>
+                </div>
+                <p id="writeReplyStatus" class="write-reply-status" role="status"></p>
+                <div id="writeReplyResult" class="write-reply-result"></div>
+              </div>
+            </div>
+          </div>
+          <button id="retryBtn" type="button" class="primary" hidden>حاول تاني</button>
+        </div>
+      </section>
+
+      <!-- v8 slim live strip: current speech from either side. It never
+           overwrites the pinned question/reply above. the user's own speech
+           shows muted as «انت بتتكلم» and is never translated. -->
+      <section id="liveStrip" class="live-strip" hidden aria-label="الكلام الحالي">
+        <span id="liveStripLabel" class="live-strip-label"></span>
+        <span id="liveStripText" class="live-strip-text" dir="ltr" lang="en"></span>
+        <span id="liveStripAr" class="live-strip-ar"></span>
+      </section>
+
+      <!-- v13 rescue strip: permanent fixed slot, one tap/ glance
+           away. A stuck moment cannot wait for settings. -->
+      <section id="rescueStrip" class="rescue-strip" aria-label="جمل إنقاذ">
+        <button id="rescueToggle" type="button" class="rescue-toggle" aria-expanded="false">إنقاذ</button>
+        <div id="rescuePhrases" class="rescue-phrases" hidden></div>
+      </section>
+
+      <!-- Previous exchange: one compact muted line -->
+      <p id="prevLine" class="prev-line" hidden></p>
+
+      <!-- v11: only this region scrolls (history + settings).
+           Status, action card, live strip, ask panel and bottom bar
+           stay visible at any panel size. -->
+      <div class="scroll-region">
+      <details id="historySection" class="history-fold" hidden>
+        <summary>اللي فات كله</summary>
+        <div id="history" class="history"></div>
+      </details>
+      <!-- Settings stay collapsed: never on top, never in the way. -->
+      <details id="settingsDetails" class="settings">
+        <summary>السياق والإعدادات</summary>
+        <div class="settings-body">
+          <label class="check-row">
+            <input type="checkbox" id="autoReply" checked />
+            <span>رد مقترح تلقائي أول ما ييجي سؤال</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="sendingToggle2" checked />
+            <span>الإرسال شغال (إيقافه = مفيش حاجة بتطلع من جهازك)</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="ignoreSelf" checked />
+            <span>تجاهل كلامي — سؤالي يروح لصياغة «عايز أسأل» مش لرد على نفسي</span>
+          </label>
+          <label for="meetingContext">سياق الميتنج (الشركة والدور)</label>
+          <input id="meetingContext" type="text" placeholder="مثال: مقابلة Frontend Intern في شركة X" />
+          <label for="apiKey">مفتاح Gemini API</label>
+          <div class="key-row">
+            <input id="apiKey" type="password" autocomplete="off" placeholder="الصقه هنا، مش في الشات" dir="ltr" />
+            <button id="toggleKeyBtn" type="button" aria-pressed="false">إظهار</button>
+          </div>
+          <label for="model">النموذج</label>
+          <select id="model"></select>
+          <button id="saveSettings" type="button" class="primary">حفظ الإعدادات</button>
+          <button id="testKeyBtn2" type="button">اختبر المفتاح والاتصال</button>
+          <p id="testKeyStatus2" class="test-key-status" role="status"></p>
+          <p class="hint">
+            المفتاح بيتحفظ على جهازك بس في تخزين الإضافة، وبيتبعت لجوجل مع كل طلب ترجمة.
+            هات مفتاح مجاني من Google AI Studio. النموذج بيختار من قائمة جاهزة، مفيش كتابة حرة.
+            حذف الإضافة من Chrome بيمسح المفتاح والإعدادات من الجهاز.
+          </p>
+          <div class="memory-box">
+            <p id="memoryStats" class="hint">ذاكرة الميتنجات: لسه فاضية. بتتحفظ على جهازك بس عند إقفال الميتنج، وملخصها بيتبعت مع طلبات الترجمة الجاية عشان الردود تتحسن.</p>
+            <div class="key-row">
+              <button id="exportMemoryBtn" type="button">تصدير الذاكرة</button>
+              <button id="clearMemoryBtn" type="button">مسح الذاكرة</button>
+            </div>
+          </div>
+          <p id="versionLine" class="version-line"></p>
+        </div>
+      </details>
+      </div>
+
+      <!-- v9 «عايز أسأل»: separate dismissible panel. the user types his
+           question in Egyptian Arabic; 2 polite English phrasings come
+           back. It never overwrites the pinned question/reply above,
+           and listening continues underneath. -->
+      <section id="askPanel" class="ask-panel" hidden role="region" aria-label="عايز أسأل">
+        <div class="ask-head">
+          <span class="ask-title">عايز أسأل</span>
+          <button id="askClose" type="button" class="ask-close" aria-label="اقفل وضع السؤال">×</button>
+        </div>
+        <p id="askContext" class="ask-context" hidden></p>
+        <div class="quick-ask" aria-label="أسئلة جاهزة">
+          <button type="button" data-quick-ask="المرتب أو الـstipend كام وبيتدفع إمتى؟">المرتب كام؟</button>
+          <button type="button" data-quick-ask="الشغل ريموت ولا هجين؟">ريموت ولا هجين؟</button>
+          <button type="button" data-quick-ask="إيه الخطوة الجاية وإمتى هعرف النتيجة؟">الخطوة الجاية؟</button>
+        </div>
+        <label class="ask-label" for="askInput">اكتب سؤالك بالمصري أو إنجليزي مكسر، وأنا أصيغه مهذب</label>
+        <div class="ask-row">
+          <input id="askInput" type="text" autocomplete="off"
+            placeholder="مثال: المرتب كام والشغل ريموت ولا هجين؟" dir="auto" />
+          <button id="askSubmit" type="button" class="primary">صيّغه</button>
+        </div>
+        <p id="askStatus" class="ask-status" role="status"></p>
+        <div id="askResults" class="replies ask-results"></div>
+        <!-- v13 reserved answer zone: fixed geometry below the
+             phrasings. Their answer lands here without displacing
+             the text the user is reading aloud; only after its
+             translation is shown do the phrasings collapse. -->
+        <div id="askAnswer" class="ask-answer" aria-live="polite">
+          <span class="ask-answer-label">إجابتهم</span>
+          <p id="askAnswerText" class="ask-answer-text">لسه مستني إجابتهم…</p>
+        </div>
+      </section>
+
+      <!-- v13 closing panel: correct meeting close. Fixed-height
+           zone anchored above the bottom bar; summary/email scroll
+           inside it, reading zones above never move. -->
+      <section id="closingPanel" class="closing-panel" hidden role="region" aria-label="إقفال الميتنج">
+        <div class="closing-head">
+          <span class="closing-title">خلّصنا الميتنج — اقفل صح</span>
+          <button id="closingClose" type="button" class="ask-close" aria-label="اقفل لوحة الإقفال">×</button>
+        </div>
+        <div id="closingPhrases" class="replies closing-phrases"></div>
+        <div class="closing-scroll">
+          <h3>ملخص الجلسة</h3>
+          <div id="closingSummary" class="closing-summary"></div>
+          <h3>إيميل شكر جاهز</h3>
+          <pre id="followUpEmail" class="followup-email" dir="ltr" lang="en"></pre>
+          <button id="copyEmailBtn" type="button">نسخ الإيميل</button>
+          <h3>دروس لتحديث العقل</h3>
+          <textarea id="lessonsNote" class="lessons-note" rows="4"
+            placeholder="الكابشن غلط في إيه؟ أنهي رد اشتغل؟"></textarea>
+          <button id="exportSummaryBtn" type="button" class="primary">تصدير الملخص والإيميل</button>
+        </div>
+      </section>
+
+      <!-- v11 bottom bar: sticky, always reachable -->
+      <section class="toolbar">
+        <button id="askBtn" type="button" class="ask-btn"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5z"/><path d="M9.5 9.2a2.6 2.6 0 1 1 3.4 2.4c-.6.25-.9.7-.9 1.4"/><circle cx="12" cy="16.6" r=".4" fill="currentColor"/></svg>عايز أسأل</button>
+        <button id="closingBtn" type="button" class="closing-btn"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>خلّصنا</button>
+        <button id="menuBtn" type="button" class="menu-btn" aria-expanded="false" aria-haspopup="true" aria-controls="menuPanel" aria-label="المزيد">…</button>
+      </section>
+      <section id="menuPanel" class="menu-panel" hidden>
+        <button id="settingsBtn" type="button">الإعدادات</button>
+        <button id="historyBtn" type="button">اللي فات كله</button>
+        <button id="exportBtn" type="button">تصدير الملخص</button>
+        <button id="clearBtn" type="button" class="menu-danger">مسح الجلسة</button>
+      </section>
+    </main>
+
+    <script src="models.js"></script>
+    <script src="caption-logic.js"></script>
+    <script src="sidepanel.js"></script>
+  </body>
+</html>
