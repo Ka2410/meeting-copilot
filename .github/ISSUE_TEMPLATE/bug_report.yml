@@ -1,0 +1,27 @@
+name: Bug report
+description: Report a caption, translation, or reply problem
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: steps-to-reproduce
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: extension-version
+    attributes:
+      label: Extension version
+  - type: input
+    id: browser-and-version
+    attributes:
+      label: Browser and version
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected behavior
